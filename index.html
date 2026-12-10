@@ -1,0 +1,344 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<link rel="icon" href="data:,">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>株価ウォッチ</title>
+<!-- 構成：index.html（画面）／analysis.js（分析ロジック）／data/*.json（株価データ。scripts/update.py が毎日更新）／watchlist.txt（対象銘柄） -->
+<style>
+/* VOICE: 新聞の相場欄のように落ち着いて正確。結論を先に、根拠を後に
+   IDEA: 証券会社の銘柄カード＋相場表
+   PICTURE: ローソク足と移動平均、クロスの印
+   COLOUR and TYPE: 白地・黒見出し（白文字）、上昇=赤、下落=青のみ。Meiryo UI
+   LAYOUT: 一覧 → 選択銘柄の結論・チャート → 事実（データ）と推測（見通し）の2列 */
+:root{color-scheme:light dark;--bg:light-dark(#fff,#111418);--ink:light-dark(#16181b,#e9ecef);--sub:light-dark(#4b5058,#b6bcc4);--line:light-dark(#d9dce1,#2c3138);--head:light-dark(#000,#000);--headink:#fff;--up:light-dark(#c8322b,#ff6b61);--dn:light-dark(#1f5fbf,#6aa3ff);--m25:#e0861a;--m75:#7b4fc9;--m200:#2a8a4a;--zone:light-dark(#f4f6f9,#1a1f25)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.6 "Meiryo UI",Meiryo,"Hiragino Sans","Yu Gothic UI",sans-serif;overflow-x:clip}
+h1,h2,h3{font-weight:normal;margin:0}
+.band{padding:clamp(18px,3vw,36px) max(4vw,16px);max-width:1240px;margin:0 auto}
+header.band{display:flex;flex-wrap:wrap;gap:8px 20px;align-items:center;justify-content:space-between;padding-bottom:0}
+h1{font-size:26px}
+.note{color:var(--sub);font-size:13px}
+.up{color:var(--up)}.dn{color:var(--dn)}
+table{border-collapse:collapse;width:100%}
+th{background:var(--head);color:var(--headink);font-weight:normal;padding:8px 10px;text-align:left;vertical-align:middle;white-space:nowrap}
+td{padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:middle}
+td.n,th.n{text-align:right;white-space:nowrap}
+#list tbody tr{cursor:pointer}#list tbody tr:hover,#list tbody tr.sel{background:var(--zone)}
+.tag{display:inline-block;padding:1px 8px;border-radius:3px;border:1px solid currentColor;font-size:13px;white-space:nowrap}
+form{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:0 0 12px}
+input,button{font:inherit;font-size:16px;min-height:40px;border-radius:4px}
+input{border:1px solid var(--line);background:var(--bg);color:var(--ink);padding:6px 10px;width:150px}
+button{border:1px solid var(--ink);background:var(--bg);color:var(--ink);padding:6px 14px;cursor:pointer}
+button.pri{background:var(--head);color:#fff;border-color:var(--head)}
+button:focus-visible,input:focus-visible,tr:focus-visible{outline:2px solid var(--dn);outline-offset:2px}
+.x{border:0;min-height:32px;padding:0 8px;color:var(--sub)}
+.verdict{font-size:clamp(20px,2.6vw,28px);line-height:1.35;margin:6px 0 16px;text-wrap:balance}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:1px;background:var(--line);border:1px solid var(--line);margin-bottom:16px}
+.kpi{background:var(--bg);padding:12px 14px;display:flex;flex-direction:column;justify-content:center}
+.kpi b{font-weight:normal;font-size:clamp(22px,3vw,30px);line-height:1.2;white-space:nowrap}
+.kpi span{font-size:13px;color:var(--sub)}
+.bar{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:4px 0 6px}
+.bar button{min-height:34px;font-size:14px;padding:2px 12px}
+.bar button[aria-pressed=true]{background:var(--head);color:#fff}
+.legend{display:flex;gap:14px;flex-wrap:wrap;font-size:13px;color:var(--sub);margin-left:auto}
+.legend i{display:inline-block;width:16px;height:3px;vertical-align:middle;margin-right:4px}
+.fig{position:relative;height:360px}.fig.sm{height:110px}
+.fig>svg{position:absolute;inset:0;width:100%;height:100%}
+.cols{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:28px;margin-top:22px}
+@media(max-width:820px){.cols{grid-template-columns:minmax(0,1fr)}}
+h2{font-size:20px;margin:0 0 10px}
+h3{font-size:16px;margin:18px 0 6px}
+.range{display:grid;grid-template-columns:auto 1fr auto;gap:6px 10px;align-items:center;font-size:14px}
+.track{position:relative;height:10px;background:var(--zone);border:1px solid var(--line);border-radius:5px}
+.track i{position:absolute;top:-4px;width:3px;height:16px;background:var(--ink)}
+.box{border:1px solid var(--line);padding:12px 14px;margin-top:10px}
+.scroll{overflow-x:auto}
+.tip{border-bottom:1px dotted currentColor;cursor:help}
+#tipbox{position:fixed;z-index:10;max-width:300px;background:var(--ink);color:var(--bg);font-size:13px;line-height:1.55;padding:8px 10px;border-radius:4px;pointer-events:none;box-shadow:0 2px 8px rgba(0,0,0,.25)}
+.dgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:1px;background:var(--line);border:1px solid var(--line);margin-bottom:10px}
+.dgrid div{background:var(--bg);padding:10px 12px}.dgrid b{display:block;font-weight:normal;font-size:20px;white-space:nowrap}.dgrid span{font-size:13px;color:var(--sub)}
+footer{font-size:13px;color:var(--sub)}
+@media(max-width:600px){table{font-size:13px}.fig{height:280px}.legend{margin-left:0}.stack thead{display:none}.stack tr{display:grid;padding-block:8px;border-bottom:1px solid var(--line)}.stack td{display:flow-root;border:0;padding:2px 0;padding-inline-start:7.5em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7em;margin-inline-start:-7.5em;color:var(--sub)}.stack td:empty{display:none}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+<header class="band">
+  <h1>株価ウォッチ</h1>
+  <p class="note" id="status">データを読み込んでいます…</p>
+</header>
+
+<section class="band">
+  <p class="note" id="howto">銘柄の追加・削除は、GitHubの <code>watchlist.txt</code> を編集します（1行に1銘柄。保存すると数分でデータを取得して反映されます）。</p>
+  <div class="scroll">
+  <table id="list" class="stack">
+    <thead><tr><th>コード</th><th>銘柄</th><th class="n"><span class="tip" data-k="株価">株価</span></th><th class="n"><span class="tip" data-k="前日比">前日比</span></th><th class="n"><span class="tip" data-k="年間配当（予）">配当（予）</span></th><th class="n"><span class="tip" data-k="配当利回り">利回り</span></th><th><span class="tip" data-k="権利落ち月">権利落ち月</span></th><th><span class="tip" data-k="割安・割高">割安・割高</span></th><th><span class="tip" data-k="チャートの状態">チャートの状態</span></th><th><span class="tip" data-k="20営業日の見通し">20営業日の見通し</span></th><th>データ日時</th></tr></thead>
+    <tbody></tbody>
+  </table>
+  </div>
+</section>
+
+<section class="band" id="detail" hidden>
+  <h2 id="dname"></h2>
+  <p class="verdict" id="verdict"></p>
+  <div class="kpis" id="kpis"></div>
+  <div class="bar" id="periods">
+    <button data-n="65">3か月</button><button data-n="130">6か月</button><button data-n="245" aria-pressed="true">1年</button><button data-n="9999">2年</button>
+    <span class="legend"><span><i style="background:var(--m25)"></i>25日線</span><span><i style="background:var(--m75)"></i>75日線</span><span><i style="background:var(--m200)"></i>200日線</span><span>▲ゴールデンクロス ▼デッドクロス（25日×75日）</span></span>
+  </div>
+  <div class="fig" id="chart"><svg></svg></div>
+  <div class="fig sm" id="rsichart"><svg></svg></div>
+  <p class="note">下段：RSI(14)。70以上は買われすぎ、30以下は売られすぎの目安</p>
+
+  <div class="cols">
+    <div>
+      <h2>データ（事実）</h2>
+      <table id="facts"><thead><tr><th>項目</th><th class="n">値</th><th>補足</th></tr></thead><tbody></tbody></table>
+      <h3>1株利益（<span class="tip" tabindex="0" data-k="EPS">EPS</span>）の推移</h3>
+      <table id="eps"><thead><tr><th>決算期</th><th class="n">EPS</th><th>区分</th></tr></thead><tbody></tbody></table>
+      <h3>配当</h3>
+      <div class="dgrid" id="divgrid"></div>
+      <table id="divs"><thead><tr><th>決算期</th><th class="n">1株配当</th><th>区分</th></tr></thead><tbody></tbody></table>
+    </div>
+    <div>
+      <h2>分析・見通し（推測）</h2>
+      <table id="score"><thead><tr><th>判定項目</th><th>状態</th><th class="n">点</th></tr></thead><tbody></tbody></table>
+      <h3>20営業日後の想定レンジ（<span class="tip" tabindex="0" data-k="1σ／2σ">1σ／2σ</span>）</h3>
+      <div class="range" id="range"></div>
+      <div class="box" id="bt"></div>
+      <h3>割安・割高の考え方</h3>
+      <p class="note" id="valnote"></p>
+    </div>
+  </div>
+</section>
+
+<footer class="band" id="foot">
+  <p>見通しは過去の値動きと指標から機械的に算出した推測で、将来の値動きを保証するものではありません。投資判断はご自身で行ってください。</p>
+  <p id="src"></p>
+</footer>
+
+<script src="analysis.js"></script>
+<script>
+{
+const $ = s => document.querySelector(s);
+const esc = v => String(v ?? '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+const yen = v => v == null ? '—' : Math.round(v).toLocaleString('ja-JP');
+const pct = (v, d = 1) => v == null ? '—' : (v > 0 ? '+' : '') + v.toFixed(d) + '%';
+const sg = v => v > 0 ? 'up' : v < 0 ? 'dn' : '';
+const fd = n => { const s = String(n); return s.slice(0,4) + '/' + s.slice(4,6) + '/' + s.slice(6); };
+let BUNDLED = [];
+const TIPS = {
+  '株価': '直近の取引価格（場中は15分程度遅れ、大引け後は終値）。',
+  '前日比': '前営業日の終値からの変化。赤は上昇、青は下落。',
+  '年間配当（予）': '会社が予想している今期の1株あたり年間配当金。',
+  '配当利回り': '年間配当（予）÷株価。株価に対して1年で受け取れる配当の割合。',
+  '権利落ち月': '配当を受け取る権利が確定する（基準日がある）月。この月末の2営業日前までに買って保有していると配当がもらえ、翌営業日（権利落ち日）は配当分だけ株価が下がりやすい。',
+  '権利付き最終日': 'この日の取引終了時に株を持っていれば配当の権利が得られる最終日。基準日の2営業日前。',
+  '権利落ち日': '権利付き最終日の翌営業日。この日に買っても今回の配当はもらえない。',
+  '配当性向': '利益（EPS）のうち配当に回す割合。年間配当÷EPS。',
+  '割安・割高': 'PER（株価÷1株利益）が過去2年の中でどの位置にあるか。下位30%以下を割安、上位30%以上を割高、その間を適正圏とした目安。',
+  'チャートの状態': '移動平均線の並びや、直近20営業日以内のゴールデンクロス（短い線が長い線を下から上に抜ける＝上昇転換のサイン）・デッドクロス（上から下に抜ける＝下落転換のサイン）。',
+  '20営業日の見通し': '約1か月先（取引日20日分）の方向感。トレンド・勢い・過熱感・割安度の6項目を点数化した合計で判定する推測値。',
+  'PER（会社予想）': '株価収益率。株価が1株利益（会社予想）の何倍か。低いほど利益に対して割安。',
+  '理論株価（推測）': '過去2年のPERの中央値×今期予想EPSで出した、過去並みの評価なら付く株価の目安。',
+  '終値': 'その日の最後に付いた株価。',
+  '5日線乖離': '株価が5日移動平均（約1週間の平均株価）からどれだけ離れているか。',
+  '25日線乖離': '株価が25日移動平均（約1か月の平均）からどれだけ離れているか。−10%を超えると売られすぎの目安とされることが多い。',
+  '75日線乖離': '株価が75日移動平均（約3か月の平均）からどれだけ離れているか。',
+  '200日線乖離': '株価が200日移動平均（約10か月の平均）からどれだけ離れているか。長期トレンドの目安。',
+  '短期（5日×25日）': '5日線と25日線の直近のクロス。短期的な流れの変化を示す。',
+  '中期（25日×75日）': '25日線と75日線の直近のクロス。一般にゴールデンクロス・デッドクロスと言うときはこの組み合わせが多い。',
+  '長期（75日×200日）': '75日線と200日線の直近のクロス。長期的な流れの変化を示す。',
+  '移動平均の並び': '株価＞5日線＞25日線＞75日線の順なら上昇のパーフェクトオーダー（強い上昇トレンド）、逆順なら下落のパーフェクトオーダー。',
+  'RSI(14)': '直近14日の上げ幅と下げ幅の比率から出す過熱感の指標（0〜100）。70以上は買われすぎ、30以下は売られすぎの目安。',
+  'MACDヒストグラム': '短期と長期の指数平均線の差（MACD）と、その平均（シグナル）の差。プラスで拡大中なら上昇の勢いが強まっている。',
+  'ボリンジャー位置': '20日平均±2σ（標準偏差）の帯の中での株価の位置。0%付近は下限、100%付近は上限で、帯の外に出るのは珍しい動き。',
+  '60日高値／安値': '直近60営業日（約3か月）の最高値と最安値。上値・下値のめどになりやすい。',
+  '変動率（年率）': '日々の値動きの大きさを1年分に換算した値。大きいほど株価の振れ幅が大きい。',
+  'PER／PBR': 'PER＝株価÷1株利益、PBR＝株価÷1株純資産。どちらも低いほど割安とされる。',
+  '時価総額': '株価×発行済株式数。会社全体の市場での値段。',
+  'トレンド': '株価と25日線・75日線の位置関係。上にあれば＋、下にあれば−。',
+  '25日線の傾き': '25日線の直近5日間の変化。上向きなら＋、下向きなら−。',
+  'MACD': 'ヒストグラムの符号と向き。上昇の勢いが強まっていれば＋。',
+  'RSI': '30以下（売られすぎ）なら反発の余地で＋、70以上（買われすぎ）なら反落の余地で−。',
+  '5日線': '株価が5日線より上なら＋、下なら−（短期の勢い）。',
+  'バリュエーション': 'PERの過去2年での位置。割安なら＋、割高なら−。',
+  '1σ／2σ': '過去20日の値動きの大きさから見た、20営業日後の株価が約68%（1σ）／約95%（2σ）の確率で入る範囲。',
+  'EPS': '1株あたり純利益。会社の利益を発行済株式数で割ったもの。'
+};
+const tip = (label, key) => `<span class="tip" tabindex="0" data-tip="${esc(TIPS[key || label] || '')}">${esc(label)}</span>`;
+const lastWd = (y, m) => { const d = new Date(y, m, 0); while (d.getDay() === 0 || d.getDay() === 6) d.setDate(d.getDate() - 1); return d; };
+const backWd = (d, n) => { const x = new Date(d); while (n > 0) { x.setDate(x.getDate() - 1); if (x.getDay() !== 0 && x.getDay() !== 6) n--; } return x; };
+const ymd = d => `${d.getFullYear()}/${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getDate()).padStart(2, '0')}`;
+function divInfo(d, a) {
+  const f = d.fund || {}, ms = f.recordMonths || [];
+  const r = { div: f.div ?? null, yld: f.div != null && a ? f.div / a.last * 100 : null, months: ms.length ? ms.map(m => m + '月').join('・') : '—', next: null };
+  const now = new Date(); now.setHours(0, 0, 0, 0);
+  for (const y of [now.getFullYear(), now.getFullYear() + 1]) for (const m of [...ms].sort((p, q) => p - q)) {
+    const rec = lastWd(y, m); if (!r.next && rec >= now) r.next = { rec, last: backWd(rec, 2), ex: backWd(rec, 1) };
+  }
+  return r;
+}
+const files = {}, dbStocks = {}, watch = {}; // dbStocks/watch は未使用（静的版）
+let sel = null, period = 245, dbRef = null;
+
+async function loadFiles() {
+  try { const r = await fetch('data/index.json', { cache: 'no-store' }); if (r.ok) BUNDLED = (await r.json()).map(x => x.code); } catch (e) {}
+  for (const c of BUNDLED) { try { const r = await fetch('data/' + encodeURIComponent(c) + '.json', { cache: 'no-store' }); if (r.ok) files[c] = await r.json(); } catch (e) {} }
+}
+const dataOf = c => { const a = dbStocks[c], b = files[c]; if (a && b) return (a.updated || '') >= (b.updated || '') ? a : b; return a || b || null; };
+function codes() {
+  const s = new Set([...Object.keys(files), ...Object.keys(dbStocks), ...Object.keys(watch).filter(k => watch[k].active !== false)]);
+  return [...s].filter(k => !(watch[k] && watch[k].active === false)).sort();
+}
+const cache = new Map();
+function an(c) { const d = dataOf(c); if (!d || !d.ohlc || d.ohlc.length < 80) return null; const key = c + d.updated; if (!cache.has(key)) cache.set(key, StockAnalysis.analyze(d)); return cache.get(key); }
+function chartState(a) {
+  const x = a.midX; let s = a.order !== 'なし' ? a.order.replace('のパーフェクトオーダー', 'の並び') : (a.c[a.i] > a.ma75[a.i] ? '75日線の上' : '75日線の下');
+  if (x && a.i - x.i <= 20) s = (x.type === 'GC' ? 'ゴールデンクロス' : 'デッドクロス') + '（' + (a.i - x.i) + '日前）';
+  return s;
+}
+
+function renderList() {
+  const rows = codes().map(c => {
+    const d = dataOf(c), a = an(c);
+    if (!a) return `<tr data-c="${esc(c)}"><td>${esc(c)}</td><td>${esc(d?.name || '取得待ち')}</td><td class="n"></td><td class="n"></td><td colspan="8">データ不足（上場から日が浅いなど）</td></tr>`;
+    const v = a.val ? a.val.verdict : '—', dv = divInfo(d, a);
+    return `<tr data-c="${esc(c)}" tabindex="0" class="${c === sel ? 'sel' : ''}"><td>${esc(c)}</td><td>${esc(d.name)}</td><td class="n">${yen(a.last)}</td><td class="n ${sg(a.chg)}">${pct(a.chgP, 2)}</td><td class="n">${dv.div != null ? esc(dv.div) + '円' : '—'}</td><td class="n">${dv.yld != null ? dv.yld.toFixed(2) + '%' : '—'}</td><td>${esc(dv.months)}</td><td><span class="tag ${v === '割安' ? 'dn' : v === '割高' ? 'up' : ''}">${esc(v)}</span></td><td>${esc(chartState(a))}</td><td class="${a.dir > 0 ? 'up' : a.dir < 0 ? 'dn' : ''}">${esc(a.label)}</td><td>${esc(d.updated)}</td></tr>`;
+  });
+  $('#list tbody').innerHTML = rows.join('') || '<tr><td colspan="11">銘柄がありません。watchlist.txt にコードを追加してください。</td></tr>';
+}
+
+function renderDetail() {
+  const a = sel && an(sel), d = sel && dataOf(sel);
+  $('#detail').hidden = !a; if (!a) return;
+  const v = a.val, f = d.fund || {};
+  $('#dname').textContent = `${d.name}（${d.code}）　${d.market || ''}`;
+  const cs = chartState(a), vtxt = v ? `PERは過去2年の${v.verdict === '適正圏' ? '中位' : v.verdict === '割安' ? '低い水準' : '高い水準'}（${v.pct.toFixed(0)}パーセンタイル）` : 'バリュエーションは未取得';
+  $('#verdict').textContent = `${cs}。${vtxt}。テクニカル面の見通しは「${a.label}」${a.bt ? `（過去2年の同種シグナルの的中率は${a.bt.rate.toFixed(0)}%${a.bt.rate < 45 ? 'と低め' : ''}）` : ''}。`;
+  const k = [
+    ['株価', yen(a.last) + '円', `<span class="${sg(a.chg)}">前日比 ${a.chg > 0 ? '+' : ''}${yen(a.chg)}円（${pct(a.chgP, 2)}）</span>`],
+    ['PER（会社予想）', v ? v.cur.toFixed(1) + '倍' : '—', v ? `過去2年 ${v.min.toFixed(1)}〜${v.max.toFixed(1)}倍・中央値 ${v.med.toFixed(1)}倍` : ''],
+    ['理論株価（推測）', v ? yen(v.fair) + '円' : '—', v ? `中央値PER×予想EPS／現在値は${pct(v.gap)}` : ''],
+    ['20営業日の見通し（推測）', a.label, `68%の確率で ${yen(a.r1[0])}〜${yen(a.r1[1])}円`]
+  ];
+  $('#kpis').innerHTML = k.map(([t, b, s]) => `<div class="kpi"><span>${tip(t)}</span><b class="${t.includes('見通し') ? (a.dir > 0 ? 'up' : a.dir < 0 ? 'dn' : '') : ''}">${esc(b)}</b><span>${s}</span></div>`).join('');
+
+  const X = (x, t) => x ? `${x.type === 'GC' ? 'ゴールデンクロス' : 'デッドクロス'}（${fd(a.dates[x.i])}、${a.i - x.i}営業日前）` : t;
+  const facts = [
+    ['終値', yen(a.last) + '円', fd(a.dates[a.i])],
+    ['5日線乖離', pct(a.dev.ma5), '5日移動平均 ' + yen(a.ma5[a.i]) + '円'],
+    ['25日線乖離', pct(a.dev.ma25), '25日移動平均 ' + yen(a.ma25[a.i]) + '円'],
+    ['75日線乖離', pct(a.dev.ma75), '75日移動平均 ' + yen(a.ma75[a.i]) + '円'],
+    ['200日線乖離', pct(a.dev.ma200), '200日移動平均 ' + yen(a.ma200[a.i]) + '円'],
+    ['短期（5日×25日）', '', X(a.shortX, '直近120日になし')],
+    ['中期（25日×75日）', '', X(a.midX, '直近1年になし')],
+    ['長期（75日×200日）', '', X(a.longX, '直近1年になし')],
+    ['移動平均の並び', '', a.order],
+    ['RSI(14)', a.rsiNow.toFixed(1), a.rsiNow > 70 ? '買われすぎ圏' : a.rsiNow < 30 ? '売られすぎ圏' : '中立圏'],
+    ['MACDヒストグラム', a.macdNow.toFixed(1), a.macdNow > 0 ? 'MACDがシグナルより上' : 'MACDがシグナルより下'],
+    ['ボリンジャー位置', a.bbPos.toFixed(0) + '%', '20日±2σ帯の下端0%・上端100%'],
+    ['60日高値／安値', yen(a.hi60) + '／' + yen(a.lo60), '直近60営業日'],
+    ['変動率（年率）', a.vol.ann.toFixed(0) + '%', '直近20日の日次変動から算出'],
+    ['PER／PBR', (f.per ?? '—') + '倍／' + (f.pbr ?? '—') + '倍', '取得元の表示値'],
+    ['時価総額', f.mcap != null ? yen(f.mcap) + '億円' : '—', '']
+  ];
+  $('#facts tbody').innerHTML = facts.map(r => `<tr><td>${tip(r[0])}</td><td class="n">${esc(r[1])}</td><td>${esc(r[2])}</td></tr>`).join('');
+  const dv = divInfo(d, a), lastEps = (f.eps || []).filter(e => e.type !== '実績').slice(-1)[0];
+  $('#divgrid').innerHTML = [
+    ['年間配当（予）', dv.div != null ? dv.div + '円' : '—', f.divNote || ''],
+    ['配当利回り', dv.yld != null ? dv.yld.toFixed(2) + '%' : '—', '現在の株価で計算'],
+    ['配当性向', dv.div != null && lastEps ? (dv.div / lastEps.eps * 100).toFixed(1) + '%' : '—', lastEps ? lastEps.fy + 'の予想EPSで計算' : ''],
+    ['権利落ち月', dv.months, dv.next ? '次回基準日 ' + ymd(dv.next.rec) : ''],
+    ['権利付き最終日', dv.next ? ymd(dv.next.last) : '—', '目安（祝日は考慮していません）'],
+    ['権利落ち日', dv.next ? ymd(dv.next.ex) : '—', '目安（祝日は考慮していません）']
+  ].map(([t, b, s]) => `<div><span>${tip(t)}</span><b>${esc(b)}</b><span>${esc(s)}</span></div>`).join('');
+  $('#divs tbody').innerHTML = (f.divs || []).map(x => `<tr><td>${esc(x.fy)}</td><td class="n">${esc(x.dps)}円</td><td>${esc(x.type)}</td></tr>`).join('') || '<tr><td colspan="3">配当データがありません</td></tr>';
+  $('#eps tbody').innerHTML = (f.eps || []).map(e => `<tr><td>${esc(e.fy)}</td><td class="n">${esc(e.eps)}円</td><td>${esc(e.type)}</td></tr>`).join('');
+
+  const st = p => p.v > 0 ? '上向き要因' : p.v < 0 ? '下向き要因' : '中立';
+  $('#score tbody').innerHTML = a.parts.map(p => `<tr><td>${tip(p.k)}</td><td class="${sg(p.v)}">${st(p)}</td><td class="n">${p.v > 0 ? '+' : ''}${p.v}</td></tr>`).join('') + `<tr><td>合計</td><td class="${a.dir > 0 ? 'up' : a.dir < 0 ? 'dn' : ''}">${esc(a.label)}</td><td class="n">${a.score > 0 ? '+' : ''}${a.score}</td></tr>`;
+
+  const lo = a.r2[0], hi = a.r2[1], pos = x => ((x - lo) / (hi - lo) * 100).toFixed(1) + '%';
+  $('#range').innerHTML = `<span>${yen(lo)}</span><div class="track"><i style="left:${pos(a.r1[0])}"></i><i style="left:${pos(a.last)};background:var(--up)"></i><i style="left:${pos(a.r1[1])}"></i></div><span>${yen(hi)}</span>
+    <span></span><span class="note">1σ（約68%）：${yen(a.r1[0])}〜${yen(a.r1[1])}円／2σ（約95%）：${yen(lo)}〜${yen(hi)}円。赤線が現在値</span><span></span>`;
+  const b = a.bt;
+  $('#bt').innerHTML = !b ? '<p class="note">見通しが「中立」のため、過去検証はありません。方向感が出るまで様子見の局面です。</p>' :
+    `<p>過去2年で同じ向き（${a.dir > 0 ? '上昇' : '下落'}側）のシグナルが出た${b.cnt}日のうち、20営業日後に実際にその向きへ動いたのは<span class="${b.rate >= 55 ? '' : 'up'}">${b.rate.toFixed(0)}%</span>（平均騰落率 ${pct(b.avg)}）。</p>
+     <p class="note">${b.rate >= 60 ? 'この銘柄ではシグナルの信頼度は比較的高めです。' : b.rate >= 45 ? '信頼度は五分五分程度です。' : 'この銘柄では同じシグナルの後に逆へ動くことが多く、信頼度は低めです。下げ局面でも押し目買いが入りやすかった値動きと読めます。'}</p>`;
+  $('#valnote').textContent = v ? `各日の株価を、その日が属する決算期のEPS（実績、今期は会社予想）で割ってPERを出し、過去2年の分布の中で現在のPERがどこにあるかで判定（下位30%以下＝割安、上位30%以上＝割高）。成長率や業界水準は加味していないため、目安として扱ってください。` : 'EPSデータがないため判定できません。';
+  $('#src').textContent = `出典：${d.src || ''}／指標：${f.src || ''}`;
+  draw();
+}
+
+function chartSVG(s, a) {
+  const W = s.clientWidth, H = s.clientHeight, n = Math.min(period, a.c.length), st = a.c.length - n, o = a.o.slice(st);
+  const ser = [['ma25', 'var(--m25)'], ['ma75', 'var(--m75)'], ['ma200', 'var(--m200)']];
+  let lo = Infinity, hi = -Infinity;
+  o.forEach(r => { lo = Math.min(lo, r[3]); hi = Math.max(hi, r[2]); });
+  ser.forEach(([k]) => a[k].slice(st).forEach(v => { if (v != null) { lo = Math.min(lo, v); hi = Math.max(hi, v); } }));
+  const pad = (hi - lo) * 0.06; lo -= pad; hi += pad;
+  const L = 8, R = W < 520 ? 44 : 58, T = 10, B = 24, cw = (W - L - R) / n;
+  const x = i => L + (i + 0.5) * cw, y = v => T + (hi - v) / (hi - lo) * (H - T - B);
+  let g = '';
+  const step = Math.pow(10, Math.floor(Math.log10((hi - lo) / 4))), tick = [1, 2, 5, 10].map(m => m * step).find(t => (hi - lo) / t <= 6);
+  for (let v = Math.ceil(lo / tick) * tick; v <= hi; v += tick) g += `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)"/><text x="${W - R + 6}" y="${y(v) + 4}" font-size="12" fill="var(--sub)">${yen(v)}</text>`;
+  let lastM = ''; o.forEach((r, i) => { const m = String(r[0]).slice(0, 6); if (m !== lastM && (n < 140 || +m.slice(4) % 3 === 1)) { if (lastM) g += `<text x="${x(i)}" y="${H - 6}" font-size="12" fill="var(--sub)">${+m.slice(4) === 1 || n < 140 && i < 20 ? m.slice(2, 4) + '/' : ''}${+m.slice(4)}月</text>`; lastM = m; } else if (!lastM) lastM = m; });
+  const bw = Math.max(1, cw * 0.65);
+  o.forEach((r, i) => { const up = r[4] >= r[1], col = up ? 'var(--up)' : 'var(--dn)', yt = y(Math.max(r[1], r[4])), yb = y(Math.min(r[1], r[4]));
+    g += `<line x1="${x(i)}" x2="${x(i)}" y1="${y(r[2])}" y2="${y(r[3])}" stroke="${col}"/><rect x="${x(i) - bw / 2}" y="${yt}" width="${bw}" height="${Math.max(1, yb - yt)}" fill="${up ? 'var(--bg)' : col}" stroke="${col}"/>`; });
+  ser.forEach(([k, c]) => { const p = a[k].slice(st).map((v, i) => v == null ? null : `${x(i).toFixed(1)},${y(v).toFixed(1)}`).filter(Boolean); if (p.length) g += `<polyline points="${p.join(' ')}" fill="none" stroke="${c}" stroke-width="1.8"/>`; });
+  a.allX.mid.filter(c => c.i >= st).forEach(c => { const i = c.i - st, gc = c.type === 'GC', yy = gc ? y(o[i][3]) + 16 : y(o[i][2]) - 8;
+    g += `<text x="${x(i)}" y="${yy}" text-anchor="middle" font-size="14" fill="${gc ? 'var(--up)' : 'var(--dn)'}">${gc ? '▲' : '▼'}</text>`; });
+  s.innerHTML = g;
+}
+function rsiSVG(s, a) {
+  const W = s.clientWidth, H = s.clientHeight, n = Math.min(period, a.c.length), st = a.c.length - n, L = 8, R = W < 520 ? 44 : 58, T = 6, B = 6, cw = (W - L - R) / n;
+  const x = i => L + (i + 0.5) * cw, y = v => T + (100 - v) / 100 * (H - T - B);
+  let g = [30, 50, 70].map(v => `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)" ${v !== 50 ? 'stroke-dasharray="4 3"' : ''}/><text x="${W - R + 6}" y="${y(v) + 4}" font-size="12" fill="var(--sub)">${v}</text>`).join('');
+  const p = a.r.slice(st).map((v, i) => v == null ? null : `${x(i).toFixed(1)},${y(v).toFixed(1)}`).filter(Boolean);
+  g += `<polyline points="${p.join(' ')}" fill="none" stroke="var(--ink)" stroke-width="1.4"/>`;
+  s.innerHTML = g;
+}
+function draw() { const a = sel && an(sel); if (!a) return; chartSVG($('#chart svg'), a); rsiSVG($('#rsichart svg'), a); }
+const ro = new ResizeObserver(draw); ro.observe($('#chart')); ro.observe($('#rsichart'));
+
+const tb = document.createElement('div'); tb.id = 'tipbox'; tb.hidden = true; tb.setAttribute('role', 'tooltip'); document.body.appendChild(tb);
+for (const el of document.querySelectorAll('[data-k]')) el.dataset.tip = TIPS[el.dataset.k] || '';
+let tipEl = null;
+function showTip(el) {
+  if (!el.dataset.tip) return; tipEl = el; tb.textContent = el.dataset.tip; tb.hidden = false;
+  const r = el.getBoundingClientRect(), w = tb.offsetWidth, h = tb.offsetHeight;
+  let x = Math.min(Math.max(8, r.left), innerWidth - w - 8), y = r.bottom + 6; if (y + h > innerHeight - 8) y = r.top - h - 6;
+  tb.style.left = x + 'px'; tb.style.top = y + 'px';
+}
+const hideTip = () => { tb.hidden = true; tipEl = null; };
+document.addEventListener('mouseover', e => { const t = e.target.closest('.tip'); if (t) showTip(t); else if (tipEl) hideTip(); });
+document.addEventListener('focusin', e => { const t = e.target.closest('.tip'); if (t) showTip(t); });
+document.addEventListener('focusout', e => { if (e.target.closest('.tip')) hideTip(); });
+document.addEventListener('click', e => { const t = e.target.closest('.tip'); if (t) { e.stopPropagation(); tipEl === t && !tb.hidden ? hideTip() : showTip(t); } else hideTip(); }, true);
+addEventListener('scroll', hideTip, { passive: true });
+function select(c) { sel = c; renderList(); renderDetail(); try { localStorage.setItem('sw_sel', c); } catch (e) {} }
+$('#list').addEventListener('click', e => {
+  const tr = e.target.closest('tr[data-c]'); if (tr && an(tr.dataset.c)) select(tr.dataset.c);
+});
+$('#list').addEventListener('keydown', e => { if (e.key === 'Enter') { const tr = e.target.closest('tr[data-c]'); if (tr && an(tr.dataset.c)) select(tr.dataset.c); } });
+$('#periods').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; period = +b.dataset.n; for (const x of $('#periods').querySelectorAll('button')) x.setAttribute('aria-pressed', x === b); draw(); });
+
+
+function status() {
+  const ds = codes().map(dataOf).filter(Boolean).map(d => d.updated).sort();
+  $('#status').textContent = ds.length ? '最新データ：' + ds[ds.length - 1] + '（平日16:40頃に自動更新）' : 'データがありません';
+}
+function refresh() { renderList(); if (sel && !an(sel)) sel = null; if (!sel) { let s = null; try { s = localStorage.getItem('sw_sel'); } catch (e) {} sel = s && an(s) ? s : codes().find(an) || null; } renderList(); renderDetail(); status(); }
+
+(async () => {
+  await loadFiles(); refresh();
+})();
+}
+</script>
+</body>
+</html>
