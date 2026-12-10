@@ -1,0 +1,53 @@
+# 株価データの自動更新と公開
+# ・平日 16:40（日本時間）に自動実行
+# ・watchlist.txt を編集して保存したときも実行（追加した銘柄をすぐ取得）
+# ・Actionsタブの「Run workflow」ボタンで手動実行も可能
+name: 株価データ更新
+
+on:
+  schedule:
+    - cron: "40 7 * * 1-5"   # UTC 7:40 = 日本時間 16:40（月〜金）
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: stock-update
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 株価・指標を取得
+        if: github.event_name != 'push' || !contains(github.event.head_commit.message, '[data]')
+        run: python scripts/update.py
+
+      - name: 取得したデータを保存
+        if: github.event_name != 'push' || !contains(github.event.head_commit.message, '[data]')
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data
+          git diff --cached --quiet || (git commit -m "[data] 株価データ更新 $(TZ=Asia/Tokyo date '+%Y-%m-%d %H:%M')" && git push)
+
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: .
+      - id: deploy
+        uses: actions/deploy-pages@v4
