@@ -61,7 +61,19 @@ h3{font-size:16px;margin:18px 0 6px}
 .dgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:1px;background:var(--line);border:1px solid var(--line);margin-bottom:10px}
 .dgrid div{background:var(--bg);padding:10px 12px}.dgrid b{display:block;font-weight:normal;font-size:20px;white-space:nowrap}.dgrid span{font-size:13px;color:var(--sub)}
 footer{font-size:13px;color:var(--sub)}
-@media(max-width:600px){table{font-size:13px}.fig{height:280px}.legend{margin-left:0}.stack thead{display:none}.stack tr{display:grid;padding-block:8px;border-bottom:1px solid var(--line)}.stack td{display:flow-root;border:0;padding:2px 0;padding-inline-start:7.5em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7em;margin-inline-start:-7.5em;color:var(--sub)}.stack td:empty{display:none}}
+td.more,th.more{display:none}
+@media(max-width:600px){table{font-size:13px}.fig{height:280px}.legend{margin-left:0}.stack thead{display:none}
+.stack tr{display:grid;grid-template-columns:auto 1fr auto auto;column-gap:8px;align-items:center;padding:10px 2px;border-bottom:1px solid var(--line)}
+.stack td{border:0;padding:0}
+.stack td:nth-child(1){color:var(--sub);font-size:12px}
+.stack td:nth-child(2)::before{content:"\25B8 ";color:var(--sub)}
+.stack tr.open td:nth-child(2)::before{content:"\25BE "}
+.stack td:nth-child(n+5){display:none}
+.stack tr.open td:nth-child(n+5){display:flow-root;grid-column:1/-1;padding:2px 0;padding-inline-start:7.5em;text-align:start}
+.stack tr.open td:nth-child(n+5)::before{content:attr(data-l);float:inline-start;width:7em;margin-inline-start:-7.5em;color:var(--sub)}
+.stack tr.open td.more{padding-inline-start:0}
+.stack tr.open td.more::before{content:none}
+.detailBtn{min-height:36px;margin-top:6px;font-size:14px}}
 </style>
 <script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
 </head>
@@ -75,7 +87,7 @@ footer{font-size:13px;color:var(--sub)}
   <p class="note" id="howto">銘柄の追加・削除は、GitHubの <code>watchlist.txt</code> を編集します（1行に1銘柄。保存すると数分でデータを取得して反映されます）。</p>
   <div class="scroll">
   <table id="list" class="stack">
-    <thead><tr><th>コード</th><th>銘柄</th><th class="n"><span class="tip" data-k="株価">株価</span></th><th class="n"><span class="tip" data-k="前日比">前日比</span></th><th class="n"><span class="tip" data-k="年間配当（予）">配当（予）</span></th><th class="n"><span class="tip" data-k="配当利回り">利回り</span></th><th><span class="tip" data-k="権利落ち月">権利落ち月</span></th><th><span class="tip" data-k="割安・割高">割安・割高</span></th><th><span class="tip" data-k="チャートの状態">チャートの状態</span></th><th><span class="tip" data-k="20営業日の見通し">20営業日の見通し</span></th><th>データ日時</th></tr></thead>
+    <thead><tr><th>コード</th><th>銘柄</th><th class="n"><span class="tip" data-k="株価">株価</span></th><th class="n"><span class="tip" data-k="前日比">前日比</span></th><th class="n"><span class="tip" data-k="年間配当（予）">配当（予）</span></th><th class="n"><span class="tip" data-k="配当利回り">利回り</span></th><th><span class="tip" data-k="権利落ち月">権利落ち月</span></th><th><span class="tip" data-k="割安・割高">割安・割高</span></th><th><span class="tip" data-k="チャートの状態">チャートの状態</span></th><th><span class="tip" data-k="20営業日の見通し">20営業日の見通し</span></th><th>データ日時</th><th class="more"></th></tr></thead>
     <tbody></tbody>
   </table>
   </div>
@@ -183,7 +195,7 @@ function divInfo(d, a) {
   return r;
 }
 const files = {}, dbStocks = {}, watch = {}; // dbStocks/watch は未使用（静的版）
-let sel = null, period = 245, dbRef = null;
+let sel = null, period = 245, dbRef = null, openCode = null;
 
 async function loadFiles() {
   try { const r = await fetch('data/index.json', { cache: 'no-store' }); if (r.ok) BUNDLED = (await r.json()).map(x => x.code); } catch (e) {}
@@ -207,7 +219,7 @@ function renderList() {
     const d = dataOf(c), a = an(c);
     if (!a) return `<tr data-c="${esc(c)}"><td>${esc(c)}</td><td>${esc(d?.name || '取得待ち')}</td><td class="n"></td><td class="n"></td><td colspan="8">データ不足（上場から日が浅いなど）</td></tr>`;
     const v = a.val ? a.val.verdict : '—', dv = divInfo(d, a);
-    return `<tr data-c="${esc(c)}" tabindex="0" class="${c === sel ? 'sel' : ''}"><td>${esc(c)}</td><td>${esc(d.name)}</td><td class="n">${yen(a.last)}</td><td class="n ${sg(a.chg)}">${pct(a.chgP, 2)}</td><td class="n">${dv.div != null ? esc(dv.div) + '円' : '—'}</td><td class="n">${dv.yld != null ? dv.yld.toFixed(2) + '%' : '—'}</td><td>${esc(dv.months)}</td><td><span class="tag ${v === '割安' ? 'dn' : v === '割高' ? 'up' : ''}">${esc(v)}</span></td><td>${esc(chartState(a))}</td><td class="${a.dir > 0 ? 'up' : a.dir < 0 ? 'dn' : ''}">${esc(a.label)}</td><td>${esc(d.updated)}</td></tr>`;
+    return `<tr data-c="${esc(c)}" tabindex="0" class="${c === sel ? 'sel' : ''}${c === openCode ? ' open' : ''}"><td>${esc(c)}</td><td>${esc(d.name)}</td><td class="n">${yen(a.last)}</td><td class="n ${sg(a.chg)}">${pct(a.chgP, 2)}</td><td class="n">${dv.div != null ? esc(dv.div) + '円' : '—'}</td><td class="n">${dv.yld != null ? dv.yld.toFixed(2) + '%' : '—'}</td><td>${esc(dv.months)}</td><td><span class="tag ${v === '割安' ? 'dn' : v === '割高' ? 'up' : ''}">${esc(v)}</span></td><td>${esc(chartState(a))}</td><td class="${a.dir > 0 ? 'up' : a.dir < 0 ? 'dn' : ''}">${esc(a.label)}</td><td>${esc(d.updated)}</td><td class="more"><button type="button" class="detailBtn">チャート・詳細を見る</button></td></tr>`;
   });
   $('#list tbody').innerHTML = rows.join('') || '<tr><td colspan="11">銘柄がありません。watchlist.txt にコードを追加してください。</td></tr>';
 }
@@ -323,7 +335,10 @@ document.addEventListener('click', e => { const t = e.target.closest('.tip'); if
 addEventListener('scroll', hideTip, { passive: true });
 function select(c) { sel = c; renderList(); renderDetail(); try { localStorage.setItem('sw_sel', c); } catch (e) {} }
 $('#list').addEventListener('click', e => {
-  const tr = e.target.closest('tr[data-c]'); if (tr && an(tr.dataset.c)) select(tr.dataset.c);
+  const tr = e.target.closest('tr[data-c]'); if (!tr || !an(tr.dataset.c)) return;
+  if (e.target.closest('.detailBtn')) { select(tr.dataset.c); $('#detail').scrollIntoView({ behavior: 'smooth' }); return; }
+  if (matchMedia('(max-width:600px)').matches) { openCode = openCode === tr.dataset.c ? null : tr.dataset.c; renderList(); return; }
+  select(tr.dataset.c);
 });
 $('#list').addEventListener('keydown', e => { if (e.key === 'Enter') { const tr = e.target.closest('tr[data-c]'); if (tr && an(tr.dataset.c)) select(tr.dataset.c); } });
 $('#periods').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; period = +b.dataset.n; for (const x of $('#periods').querySelectorAll('button')) x.setAttribute('aria-pressed', x === b); draw(); });
